@@ -14,7 +14,7 @@ Root cause of context loss:
   New: classifier is 70B and always produces a resolved_query.
        Entity memory (last_scheme_id) is injected into every classifier call.
 """
-
+import re
 from typing import Callable, Optional
 from src.memory.session_memory import (
     get_session, save_session, append_turn, merge_facts,
@@ -126,6 +126,73 @@ def _fast_gate(message: str, session: dict) -> Optional[dict]:
     return None
 
 
+# =========================================================
+# SIMPLE GREETING HANDLER — NO LLM CALL REQUIRED
+# =========================================================
+
+_SIMPLE_GREETINGS = {
+    "hi",
+    "hello",
+    "hey",
+    "hey there",
+    "hi there",
+    "hello there",
+    "namaste",
+    "namaskar",
+    "नमस्ते",
+    "नमस्कार",
+    "হ্যালো",
+    "নমস্কার",
+    "வணக்கம்",
+}
+
+_GREETING_RESPONSES = {
+    "en": (
+        "Hi! 👋 Welcome back. How can I help you today? "
+        "You can ask me about government schemes, eligibility, "
+        "required documents, or application procedures."
+    ),
+    "hi": (
+        "नमस्ते! 👋 आज मैं आपकी किस तरह मदद कर सकता हूँ? "
+        "आप सरकारी योजनाओं, पात्रता, ज़रूरी दस्तावेज़ों "
+        "या आवेदन प्रक्रिया के बारे में पूछ सकते हैं।"
+    ),
+    "mr": (
+        "नमस्कार! 👋 आज मी तुमची कशी मदत करू शकतो? "
+        "तुम्ही सरकारी योजना, पात्रता, आवश्यक कागदपत्रे "
+        "किंवा अर्ज प्रक्रियेबद्दल विचारू शकता."
+    ),
+    "bn": (
+        "নমস্কার! 👋 আজ আপনাকে কীভাবে সাহায্য করতে পারি? "
+        "আপনি সরকারি প্রকল্প, যোগ্যতা, প্রয়োজনীয় নথি "
+        "বা আবেদন পদ্ধতি সম্পর্কে জানতে পারেন।"
+    ),
+    "ta": (
+        "வணக்கம்! 👋 இன்று நான் உங்களுக்கு எப்படி உதவலாம்? "
+        "அரசுத் திட்டங்கள், தகுதி, தேவையான ஆவணங்கள் "
+        "அல்லது விண்ணப்பிக்கும் முறையைப் பற்றி கேட்கலாம்."
+    ),
+}
+
+
+def _simple_greeting_response(message: str, lang: str):
+    """Return a short localized reply for standalone greetings."""
+
+    normalized = re.sub(
+        r"[^\w\s]",
+        " ",
+        message.casefold()
+    )
+    normalized = " ".join(normalized.split())
+
+    if normalized not in _SIMPLE_GREETINGS:
+        return None
+
+    return _GREETING_RESPONSES.get(
+        lang,
+        _GREETING_RESPONSES["en"]
+    )
+
 def run(
     sid:       str,
     message:   str,
@@ -156,24 +223,50 @@ def run(
     if not result.allowed:
         return result.message, []
 
-    # ── Init eligibility flow ─────────────────────────────────────────────────
+        # ── Init eligibility flow ──────────────────────────────────────
     if message == "__init__":
         session["in_eligibility_flow"] = True
-        session["confirmed_facts"]     = {}
-        session["pending_slots"]       = list(ELIGIBILITY_SLOTS)
-        session["eligibility_done"]    = False
-        # Store what question we just asked, so slot extractor has context
-        first_q = ask_next_slot_question("occupation", session,session_id=sid)
-        session["last_slot_question"]  = first_q
-        session["last_slot_asked"]     = "occupation"
+        session["confirmed_facts"] = {}
+        session["pending_slots"] = list(ELIGIBILITY_SLOTS)
+        session["eligibility_done"] = False
+
+        first_q = ask_next_slot_question(
+            "occupation", session, session_id=sid
+        )
+
+        session["last_slot_question"] = first_q
+        session["last_slot_asked"] = "occupation"
+
         append_turn(session, "__start__", first_q)
         save_session(sid, session)
+
         return first_q, []
 
+    # ── Handle standalone greetings without an LLM call ────────────
+    greeting_reply = _simple_greeting_response(message, lang)
+
+    if greeting_reply:
+
+        # If greeting occurs during eligibility, repeat pending question.
+        if (
+            session.get("in_eligibility_flow", False)
+            and not session.get("eligibility_done", False)
+        ):
+            last_question = session.get("last_slot_question", "")
+
+            if last_question:
+                greeting_reply += "\n\n" + last_question
+
+        append_turn(session, message, greeting_reply)
+        save_session(sid, session)
+
+        return greeting_reply, []
+
+    # ── Continue normal processing ─────────────────────────────────
     eligible_ids = []
-    reply        = ""
-    in_flow      = session.get("in_eligibility_flow", False)
-    done         = session.get("eligibility_done", False)
+    reply = ""
+    in_flow = session.get("in_eligibility_flow", False)
+    done = session.get("eligibility_done", False)
 
     # ══════════════════════════════════════════════════════════════
     # ELIGIBILITY FLOW — slot filling
