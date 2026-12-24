@@ -196,7 +196,7 @@ def run(
             last_question = session.get("last_slot_question", "")
 
             if next_slot:
-                status_cb(get_status("extracting_slot", lang))
+
                 extracted = extract_slot_value(
                     slot_name=next_slot,
                     user_reply=message,
@@ -250,8 +250,10 @@ def run(
             # All slots filled — run eligibility check
             if is_eligibility_complete(session):
                 status_cb(get_status("checking_eligibility", lang))
+                status_cb(get_status("eligibility_local_only", lang))
                 status_cb(get_status("compiling_eligibility", lang))
                 reply, eligible_ids = run_eligibility_check(session)
+
                 session["eligibility_done"]    = True
                 session["in_eligibility_flow"] = False
                 if eligible_ids:

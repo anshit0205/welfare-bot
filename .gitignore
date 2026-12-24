@@ -4,3 +4,14 @@ venv/
 __pycache__/
 *.pyc
 data/raw/
+
+# Local API testing scripts
+/test_sarvam.py
+/test_nvidia.py
+/test_llm_client.py
+/test_gemini.py
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
